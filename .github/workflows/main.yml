@@ -1,26 +1,59 @@
-name: Build APK
-on: [push, workflow_dispatch]
+name: Gerar APK
+on:
+  push:
+  workflow_dispatch:
 jobs:
-  build:
+  apk:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Abrir o projeto mais novo
+        run: |
+          ZIP=$(ls projeto-*.zip | sort -V | tail -1)
+          echo "Usando: $ZIP"
+          unzip -o "$ZIP"
+          echo "Versão do app:"
+          grep -o 'v0\.[0-9]*' index.html | head -1
+      - uses: actions/setup-node@v4
         with:
-          fetch-depth: 0
+          node-version: 22
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 17
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: 8.7
-      - run: |
-          f=$(git log --diff-filter=AM --name-only --pretty=format: -- '*.zip' | grep -m1 '\.zip$')
-          echo "Usando: $f"
-          unzip -o "$f" -d proj
-      - run: gradle assembleDebug --no-daemon
-        working-directory: proj
+          java-version: 21
+      - name: Espelho do Google para as bibliotecas
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cat > ~/.gradle/init.d/espelho.gradle <<'EOF'
+          allprojects {
+            buildscript {
+              repositories {
+                maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
+              }
+            }
+            repositories {
+              maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
+            }
+          }
+          EOF
+      - run: npm install
+      - run: mkdir -p www && cp index.html www/index.html && cp node_modules/jszip/dist/jszip.min.js www/jszip.min.js
+      - run: npx cap add android
+      - run: npx cap sync android
+      - name: Compilar
+        run: |
+          mkdir -p ~/.android
+          cp debug.keystore ~/.android/debug.keystore
+          chmod +x android/gradlew
+          cd android
+          ok=0
+          for i in 1 2 3 4; do
+            ./gradlew assembleDebug --no-daemon --max-workers=2 && ok=1 && break
+            echo "Falhou, tentando de novo..."
+            sleep 40
+          done
+          [ $ok = 1 ]
       - uses: actions/upload-artifact@v4
         with:
-          name: assistente-apk
-          path: proj/app/build/outputs/apk/debug/*.apk
+          name: leitor-ia-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
